@@ -1,15 +1,24 @@
-import hashlib
+from passlib.context import CryptContext
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import hashlib
+import hmac
 from jose import JWTError, jwt
 from .config import settings
 
-# Simplified hashing for Python 3.13 compatibility in demo
+# PBKDF2 avoids the bcrypt/passlib version mismatch in the local demo environment.
+pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
+
 def get_password_hash(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+    return pwd_context.hash(password)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return get_password_hash(plain_password) == hashed_password
+    if hashed_password and len(hashed_password) == 64 and all(
+        character in "0123456789abcdef" for character in hashed_password.lower()
+    ):
+        legacy_hash = hashlib.sha256(plain_password.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(legacy_hash, hashed_password.lower())
+    return pwd_context.verify(plain_password, hashed_password)
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()

@@ -19,11 +19,12 @@ class KnowledgeChunk:
 
 
 AGENT_TAGS: dict[str, set[str]] = {
-    "ceo_agent": {"all", "ceo"},
-    "marketing_agent": {"all", "marketing"},
-    "sales_agent": {"all", "sales"},
-    "finance_agent": {"all", "finance"},
-    "operations_agent": {"all", "operations"},
+    "ceo_agent": {"all", "ceo", "retail", "knowledge"},
+    "marketing_agent": {"all", "marketing", "retail", "knowledge"},
+    "sales_agent": {"all", "sales", "retail", "knowledge"},
+    "finance_agent": {"all", "finance", "retail", "knowledge"},
+    "operations_agent": {"all", "operations", "retail", "knowledge"},
+    "forecasting_agent": {"all", "forecasting", "operations", "retail", "knowledge"},
 }
 
 class MemorySystem:
@@ -32,7 +33,11 @@ class MemorySystem:
         self.index = faiss.IndexFlatIP(self.dimension)
         self.metadata: list[dict[str, Any]] = []
         self._token_pattern = re.compile(r"[a-z0-9]+")
-        self.corpus_path = Path(__file__).resolve().parents[2] / "data" / "curated_rag_corpus.json"
+        backend_root = Path(__file__).resolve().parents[2]
+        project_root = backend_root.parent
+        self.corpus_path = backend_root / "data" / "curated_rag_corpus.json"
+        self.persisted_memory_path = backend_root / "data" / "dataset_chunks.json"
+        self.knowledge_base_path = project_root / "retail_transaction_rag_knowledge_base.md"
         self.refresh()
 
     def _normalize_token(self, token: str) -> str:
@@ -114,12 +119,113 @@ class MemorySystem:
                 )
             )
 
+    def _section_tags(self, title: str) -> list[str]:
+        lowered = title.lower()
+        tags = ["all", "retail", "knowledge"]
+        mapping = (
+            ("sales", "sales"),
+            ("marketing", "marketing"),
+            ("finance", "finance"),
+            ("operations", "operations"),
+            ("forecast", "forecasting"),
+            ("customer", "ceo"),
+            ("strategy", "ceo"),
+            ("calculation", "finance"),
+            ("field", "all"),
+            ("invoice", "sales"),
+            ("product", "sales"),
+        )
+        for needle, tag in mapping:
+            if needle in lowered and tag not in tags:
+                tags.append(tag)
+        return tags
+
+    def _load_retail_knowledge_base(self) -> None:
+        if not self.knowledge_base_path.exists():
+            return
+        text = self.knowledge_base_path.read_text(encoding="utf-8")
+        sections: list[tuple[str, list[str]]] = []
+        current_title = "Retail transaction knowledge base"
+        current_lines: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("#"):
+                if current_lines:
+                    sections.append((current_title, current_lines))
+                current_title = line.lstrip("# ").strip() or current_title
+                current_lines = []
+            else:
+                current_lines.append(line)
+        if current_lines:
+            sections.append((current_title, current_lines))
+
+        for index, (title, lines) in enumerate(sections):
+            content = "\n".join(lines).strip()
+            if len(content) < 40:
+                continue
+            self._add_chunk(
+                KnowledgeChunk(
+                    id=f"retail-kb-{index}",
+                    title=title,
+                    content=content[:4000],
+                    source="retail_transaction_rag_knowledge_base.md",
+                    tags=self._section_tags(title),
+                )
+            )
+
     def refresh(self) -> None:
         self.index = faiss.IndexFlatIP(self.dimension)
         self.metadata = []
         self._load_curated_corpus()
+        self._load_retail_knowledge_base()
+        self._load_persisted_memory()
 
-    def add_memory(self, text: str, vector: list | None = None, metadata: dict[str, Any] | None = None):
+    def _load_persisted_memory(self) -> None:
+        if not self.persisted_memory_path.exists():
+            return
+        try:
+            items = json.loads(self.persisted_memory_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            content = str(item.get("content", "")).strip()
+            if not content:
+                continue
+            self.add_memory(text=content, metadata=item, persist=False)
+
+    def _save_persisted_memory(self) -> None:
+        persisted = [
+            entry
+            for entry in self.metadata
+            if entry.get("persist") or entry.get("dataset_id")
+        ]
+        self.persisted_memory_path.parent.mkdir(parents=True, exist_ok=True)
+        self.persisted_memory_path.write_text(
+            json.dumps(persisted, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def rebuild_from_metadata(self, entries: list[dict[str, Any]]) -> None:
+        self.index = faiss.IndexFlatIP(self.dimension)
+        self.metadata = []
+        for entry in entries:
+            self.add_memory(
+                text=str(entry.get("content", "")),
+                metadata=entry,
+                persist=False,
+            )
+        self._save_persisted_memory()
+
+    def add_memory(
+        self,
+        text: str,
+        vector: list | None = None,
+        metadata: dict[str, Any] | None = None,
+        persist: bool = False,
+    ):
         if vector is None:
             vector_array = self._embed_text(text)
         else:
@@ -134,14 +240,21 @@ class MemorySystem:
             vector_array = self._normalize_vector(vector_array)
 
         self.index.add(np.array([vector_array], dtype="float32"))
-        entry = {
-            "id": (metadata or {}).get("id", f"runtime-{len(self.metadata) + 1}"),
-            "title": (metadata or {}).get("title", "Runtime memory"),
-            "content": text,
-            "source": (metadata or {}).get("source", "runtime"),
-            "tags": (metadata or {}).get("tags", []),
-        }
+        entry = dict(metadata or {})
+        entry.update(
+            {
+                "id": entry.get("id", f"runtime-{len(self.metadata) + 1}"),
+                "title": entry.get("title", "Runtime memory"),
+                "content": text,
+                "source": entry.get("source", "runtime"),
+                "tags": entry.get("tags", []),
+            }
+        )
+        if persist or entry.get("dataset_id"):
+            entry["persist"] = True
         self.metadata.append(entry)
+        if persist:
+            self._save_persisted_memory()
         return entry
 
     def _match_tags(self, candidate_tags: list[str], requested_tags: set[str]) -> bool:
@@ -218,6 +331,45 @@ class MemorySystem:
         return "\n".join(lines)
 
     def context_for_agent(self, agent_id: str, query: str, k: int = 4) -> str:
-        return self.format_context(query=query, agent_id=agent_id, k=k)
+        general = self.format_context(query=query, agent_id=agent_id, k=k)
+        kb_results = self.retrieve(query=query, k=max(k, 4), tags={"knowledge", "retail"})
+        if not kb_results:
+            return general
+        lines = ["Retail transaction knowledge base:"]
+        for item in kb_results:
+            snippet = str(item.get("content", "")).replace("\n", " ").strip()[:500]
+            lines.append(f"- {item.get('title', 'Knowledge')}: {snippet}")
+        kb_block = "\n".join(lines)
+        if general:
+            return f"{kb_block}\n\n{general}"
+        return kb_block
+
+    def context_for_business(self, business_id: int, query: str, k: int = 4) -> str:
+        """Retrieve context specifically for a business using business-specific tags."""
+        business_tags = {f"business-{business_id}", "all"}
+        results = self.retrieve(query=query, k=k, tags=business_tags)
+        if not results:
+            return ""
+
+        lines = ["Retrieved business context:"]
+        for item in results:
+            snippet = item["content"].replace("\n", " ").strip()[:200]
+            source = item.get("source", "unknown")
+            lines.append(f"- [{source}] {item['title']}: {snippet}")
+        return "\n".join(lines)
+
+    def get_business_memory_stats(self, business_id: int) -> dict[str, Any]:
+        """Get statistics about memory usage for a specific business."""
+        business_entries = [
+            entry
+            for entry in self.metadata
+            if f"business-{business_id}" in entry.get("tags", [])
+        ]
+        return {
+            "business_id": business_id,
+            "total_entries": len(business_entries),
+            "sources": len(set(e.get("source") for e in business_entries)),
+            "datasets": len(set(e.get("dataset_id") for e in business_entries if e.get("dataset_id"))),
+        }
 
 memory_system = MemorySystem()

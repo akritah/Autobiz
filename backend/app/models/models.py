@@ -58,3 +58,15 @@ class Integration(Base):
     provider = Column(String) # stripe, shopify, etc.
     credentials = Column(JSON)
     is_active = Column(Boolean, default=True)
+
+class BusinessDataset(Base):
+    __tablename__ = "business_datasets"
+    id = Column(Integer, primary_key=True, index=True)
+    business_id = Column(Integer, ForeignKey("businesses.id"))
+    name = Column(String)
+    description = Column(String, nullable=True)
+    data_type = Column(String)  # "products", "customers", "performance", "market", "custom"
+    content = Column(JSON)  # Structured dataset content
+    dataset_metadata = Column(JSON, nullable=True)  # Tags, source, analysis info
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

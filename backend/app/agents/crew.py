@@ -17,6 +17,29 @@ class BusinessTools:
         """Simulates sending an email to a recipient."""
         return f"Email successfully sent to {to} with subject: {subject}"
 
+    @tool("market_analysis")
+    def market_analysis(self, segment: str):
+        """Provides a brief market analysis for a given segment."""
+        # Placeholder logic – in reality would use data sources.
+        return f"Market analysis for '{segment}': audience size growing 8% YoY, high engagement potential."
+
+    @tool("sales_forecast")
+    def sales_forecast(self, next_quarter: int):
+        """Generates a simple sales forecast for the upcoming quarter."""
+        base = 50000
+        forecast = base * (1 + 0.1 * next_quarter)  # 10% growth per quarter index placeholder
+        return f"Projected sales for quarter {next_quarter}: ${forecast:,.2f}"
+
+    @tool("operations_optimization")
+    def operations_optimization(self, metric: str):
+        """Suggests an optimization for a given operational metric."""
+        suggestions = {
+            "throughput": "Implement batch processing to increase throughput by 15%.",
+            "latency": "Enable caching layer to reduce average latency by 40ms.",
+            "cost": "Review resource allocation and downsize idle instances to cut costs 12%.",
+        }
+        return suggestions.get(metric.lower(), "No specific recommendation available.")
+
 class BusinessAgents:
     def __init__(self):
         self.tools = BusinessTools()
@@ -39,7 +62,8 @@ class BusinessAgents:
             backstory='You are a creative marketing expert. You focus on ROI and customer engagement.',
             verbose=True,
             allow_delegation=False,
-            memory=True
+            memory=True,
+            tools=[self.tools.market_analysis]
         )
 
     def sales_agent(self):
@@ -50,7 +74,7 @@ class BusinessAgents:
             verbose=True,
             allow_delegation=False,
             memory=True,
-            tools=[self.tools.send_email]
+            tools=[self.tools.sales_forecast]
         )
 
     def finance_agent(self):
@@ -71,7 +95,8 @@ class BusinessAgents:
             backstory='You are an efficiency expert.',
             verbose=True,
             allow_delegation=False,
-            memory=True
+            memory=True,
+            tools=[self.tools.operations_optimization]
         )
 
 class BusinessTasks:

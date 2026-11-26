@@ -33,13 +33,60 @@ interface AgentConfig {
   temperature: number;
 }
 
+const AGENT_TASKS: Record<string, string> = {
+  ceo_agent:
+    'As CEO, review the latest retail dataset and uploaded documents. Give company-wide priorities, the main risk, and one decision for this week. Do not write a marketing campaign.',
+  marketing_agent:
+    'As Marketing, use the retail dataset and any uploaded files to propose a channel plan, audience, offer, and campaign KPI. Do not talk about warehouse stocking.',
+  sales_agent:
+    'As Sales, use order and product data to propose a pipeline play: who to call, what to attach, and how to lift conversion and AOV. Do not write ad copy.',
+  finance_agent:
+    'As Finance, review revenue, AOV, elasticity, and margin risk. Recommend a cautious price test and the numbers to watch. Do not write a campaign plan.',
+  operations_agent:
+    'As Operations, use inventory health and top SKUs to set stocking, pick-path, and SLA actions. Do not write marketing copy.',
+  forecasting_agent:
+    'As Forecasting, explain the current model, accuracy, MAPE, top demand driver, and how operations should use the weekly forecast.',
+};
+
 const CARD_COLORS: Record<string, string> = {
   ceo_agent: 'bg-blue-500/20 text-blue-500 border-blue-500/50',
   marketing_agent: 'bg-emerald-500/20 text-emerald-500 border-emerald-500/50',
   sales_agent: 'bg-purple-500/20 text-purple-500 border-purple-500/50',
   finance_agent: 'bg-amber-500/20 text-amber-500 border-amber-500/50',
   operations_agent: 'bg-slate-500/20 text-slate-400 border-slate-500/50',
+  forecasting_agent: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50',
 };
+
+function formatCrewResult(result: unknown): string {
+  if (typeof result === 'string') {
+    return result;
+  }
+
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    const prioritizedText =
+      record.overall_summary ||
+      record.executive_summary ||
+      record.result ||
+      record.response;
+
+    if (typeof prioritizedText === 'string' && prioritizedText.trim()) {
+      return prioritizedText;
+    }
+
+    try {
+      return JSON.stringify(record, null, 2);
+    } catch {
+      return 'Crew analysis completed';
+    }
+  }
+
+  if (result == null) {
+    return 'Crew analysis completed';
+  }
+
+  return String(result);
+}
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -50,10 +97,13 @@ export default function AgentsPage() {
   const [configOpen, setConfigOpen] = useState(false);
   const [crewModalOpen, setCrewModalOpen] = useState(false);
   const [crewInputValue, setCrewInputValue] = useState(
-    'Analyze our current business performance and provide department-by-department recommendations with a CEO summary.'
+    'Analyze the Online Retail Data Set.csv business performance, identify the strongest products and markets, forecast demand, recommend pricing and inventory actions, and provide a CEO summary.'
   );
   const [crewRunning, setCrewRunning] = useState(false);
   const [crewResult, setCrewResult] = useState<string | null>(null);
+  const [agentResult, setAgentResult] = useState<string | null>(null);
+  const [agentResultTitle, setAgentResultTitle] = useState('');
+  const [executingAgentId, setExecutingAgentId] = useState<string | null>(null);
   const [logs, setLogs] = useState<AgentLog[]>([]);
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [toast, setToast] = useState('');
@@ -121,6 +171,10 @@ export default function AgentsPage() {
   const openLogs = async (agentId: string) => {
     setActiveAgentId(agentId);
     setLogsOpen(true);
+    await fetchAgentLogs(agentId);
+  };
+
+  const fetchAgentLogs = async (agentId: string) => {
     try {
       const response = await api.get(`/api/agents/${agentId}/logs`);
       setLogs(Array.isArray(response.data) ? response.data : []);
@@ -161,16 +215,23 @@ export default function AgentsPage() {
   };
 
   const executeAgent = async (agentId: string) => {
+    setExecutingAgentId(agentId);
     try {
       const response = await agentApi.executeTask(
         agentId,
-        'Run a focused business review and return top 3 actions for today.'
+        AGENT_TASKS[agentId] ||
+          'Use the available retail dataset and uploaded documents. Answer only from your role with specific, formatted recommendations.'
       );
       if (response.data?.status === 'completed') {
+        setAgentResult(formatCrewResult(response.data?.result || response.data?.structured_response));
+        setAgentResultTitle(`${agents.find((agent) => agent.id === agentId)?.name || 'Agent'} Result`);
         showToast('Agent task completed');
         const logResponse = await api.get(`/api/agents/${agentId}/logs`);
         const logs = Array.isArray(logResponse.data) ? logResponse.data : [];
         setRunCounts((prev) => ({ ...prev, [agentId]: logs.length }));
+        if (logsOpen && activeAgentId === agentId) {
+          await fetchAgentLogs(agentId);
+        }
       } else {
         showToast(`Agent execution failed: ${response.data?.error || 'unknown error'}`);
       }
@@ -178,6 +239,8 @@ export default function AgentsPage() {
     } catch (error) {
       console.error('Failed to execute task:', error);
       showToast('Agent execution failed');
+    } finally {
+      setExecutingAgentId(null);
     }
   };
 
@@ -197,7 +260,7 @@ export default function AgentsPage() {
       });
 
       if (response.data?.status === 'completed') {
-        setCrewResult(response.data?.result || 'Crew analysis completed');
+        setCrewResult(formatCrewResult(response.data?.result));
         showToast('Full crew analysis completed');
       } else {
         showToast(`Crew execution failed: ${response.data?.error || 'unknown error'}`);
@@ -307,9 +370,10 @@ export default function AgentsPage() {
                 </button>
                 <button
                   onClick={() => executeAgent(agent.id)}
+                  disabled={executingAgentId === agent.id}
                   className="rounded-lg border border-primary/30 bg-primary/20 px-2 py-2 text-xs text-primary transition-colors hover:bg-primary/30"
                 >
-                  Execute
+                  {executingAgentId === agent.id ? 'Running...' : 'Execute'}
                 </button>
               </div>
             </div>
@@ -387,10 +451,10 @@ export default function AgentsPage() {
                       onChange={(event) => setConfig((prev) => (prev ? { ...prev, model: event.target.value } : prev))}
                       className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm focus:border-primary focus:outline-none"
                     >
-                      <option value="groq/llama-3.3-70b-versatile">Llama 3.3 70B (Recommended)</option>
-                      <option value="groq/llama-3.1-8b-instant">Llama 3.1 8B (Fastest)</option>
-                      <option value="groq/mixtral-8x7b-32768">Mixtral 8x7B</option>
-                      <option value="groq/gemma2-9b-it">Gemma 2 9B</option>
+                      <option value="local-dataset">Local retail analytics (no API required)</option>
+                      <option value="gemini/gemini-2.0-flash">Gemini 2.0 Flash</option>
+                      <option value="gemini/gemini-3.8-flash">Gemini 3.8 Flash (optional)</option>
+                      <option value="groq/llama-3.3-70b-versatile">Groq Llama 3.3</option>
                     </select>
                   </div>
 
@@ -510,6 +574,25 @@ export default function AgentsPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {agentResult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-3xl rounded-2xl border border-white/10 bg-slate-950 p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h4 className="text-lg font-bold">{agentResultTitle}</h4>
+              <button
+                onClick={() => setAgentResult(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="max-h-[500px] overflow-y-auto rounded-xl border border-white/10 bg-white/5 p-4">
+              <div className="whitespace-pre-wrap text-sm text-slate-300">{agentResult}</div>
+            </div>
           </div>
         </div>
       )}

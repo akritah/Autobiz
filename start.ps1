@@ -45,7 +45,7 @@ if (!(Test-Path "venv")) {
 }
 
 # Start backend in background
-Start-Process pwsh -ArgumentList "-NoExit -Command `"cd '$backendDir'; .\venv\Scripts\Activate.ps1; python main.py`"" -NoNewWindow
+Start-Process pwsh -ArgumentList "-NoExit -Command `"cd '$backendDir'; .\venv\Scripts\Activate.ps1; python -m uvicorn main:app --host 0.0.0.0 --port 8000`"" -NoNewWindow
 
 Pop-Location
 Start-Sleep -Seconds 2

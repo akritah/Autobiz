@@ -22,7 +22,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';
@@ -33,12 +33,20 @@ api.interceptors.response.use(
 
 export const authApi = {
   login: (email: string, password: string) => api.post('/api/auth/login', { email, password }),
+  register: (email: string, password: string, full_name: string) =>
+    api.post('/api/auth/register', { email, password, full_name }),
+  status: () => api.get('/api/auth/status'),
   logout: () => api.post('/api/auth/logout'),
 };
 
 export const dashboardApi = {
   getSummary: () => api.get('/api/dashboard/summary'),
   getMetrics: () => api.get('/api/dashboard/metrics'),
+  getFormattedAgentLogs: (params?: { agent_id?: string; limit?: number; full_detail?: boolean }) =>
+    api.get('/api/dashboard/agent-logs/formatted', { params }),
+  getAgentLogsSummary: () => api.get('/api/dashboard/agent-logs/summary'),
+  getAgentLogsTable: (params?: { agent_id?: string }) =>
+    api.get('/api/dashboard/agent-logs/table', { params }),
 };
 
 export const agentApi = {
@@ -54,7 +62,26 @@ export const reportsApi = {
   list: () => api.get('/api/reports'),
   get: (reportId: string) => api.get(`/api/reports/${reportId}`),
   generate: (type: string, params: any) =>
-    api.post('/api/reports/generate', { report_type: type, date_range: params?.date_range || {} }),
+    api.post('/api/reports/generate', {
+      report_type: type,
+      date_range: params?.date_range || {},
+      include_full_tables: params?.include_full_tables ?? true,
+      force_refresh: params?.force_refresh ?? false,
+    }),
+  forecastingAnalysis: () => api.get('/api/reports/forecasting-pricing-analysis'),
+  mlSubmission: (forceRefresh = false) => api.get('/api/reports/ml/submission-report', { params: { force_refresh: forceRefresh } }),
+    getAutoReportsConfig: () => api.get('/api/reports/auto-reports/config'),
+    updateAutoReportsConfig: (config: {
+      enabled?: boolean;
+      frequency?: string;
+      time_utc?: string;
+      weekday?: number;
+      report_types?: string[];
+      include_forecast_diagnostics?: boolean;
+      recipients?: string[];
+    }) => api.put('/api/reports/auto-reports/config', config),
+    triggerAutoReports: () => api.post('/api/reports/auto-reports/trigger'),
+    listAutoReportRuns: (limit = 20) => api.get('/api/reports/auto-reports/runs', { params: { limit } }),
 };
 
 export const integrationsApi = {

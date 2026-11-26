@@ -37,7 +37,7 @@ taskkill /F /IM node.exe >nul 2>&1
 REM Start Backend
 echo.
 echo Starting Backend (FastAPI on port 8000)...
-start "AutoBiz Backend" cmd /k "cd /d "%backendDir%" && venv\Scripts\activate.bat && python main.py"
+start "AutoBiz Backend" cmd /k "cd /d "%backendDir%" && venv\Scripts\activate.bat && python -m uvicorn main:app --host 0.0.0.0 --port 8000"
 timeout /t 2 /nobreak
 
 REM Start Frontend

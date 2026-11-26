@@ -79,10 +79,10 @@ graph TD
 ## 🚀 GETTING STARTED
 
 ### Prerequisites:
-- Python 3.10+
+- Python 3.12+
 - Node.js 18+
 - Docker & Docker Compose (optional)
-- OpenAI API Key
+- Optional Groq or Gemini API key for hosted agent execution
 
 ### Local Setup:
 1. **Clone the repository.**
@@ -102,6 +102,19 @@ graph TD
    ```
 4. **Environment Variables:**
    Copy `.env.example` to `.env` and fill in your API keys.
+
+## DEPLOYMENT
+
+Render deployment is defined in [render.yaml](./render.yaml). Follow
+[DEPLOYMENT.md](./DEPLOYMENT.md) for the separate FastAPI and Next.js service
+configuration, PostgreSQL setup, HTTPS CORS values, and required environment
+variables.
+
+The current deployment is structurally ready but not fully production-ready:
+user-created datasets and FAISS memory are process-local, live third-party
+integrations are not implemented, and authorization is not yet applied to
+every business route. See [PROJECT_AUDIT.md](./PROJECT_AUDIT.md) and
+[INTEGRATION_TEST_REPORT.md](./INTEGRATION_TEST_REPORT.md).
 
 ---
 

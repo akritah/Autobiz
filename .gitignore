@@ -1,11 +1,17 @@
 # Agent logs and runtime data
 backend/data/
 backend/data/agent_logs.json
+backend/data/auto_reports_config.json
+backend/data/auto_reports_runs.json
+backend/data/structured_logs.jsonl
+backend/data/ml_results/
 
 # Environment files
 backend/.env
 frontend/.env.local
 .env
+*.env
+!.env.example
 
 # Python
 __pycache__/
@@ -16,6 +22,13 @@ venv/
 # Node
 node_modules/
 .next/
+frontend/tsconfig.tsbuildinfo
+npm-debug.log*
+
+# Local model and vector-store caches
+.cache/
+*.faiss
+*.index
 
 # Windows
 Thumbs.db

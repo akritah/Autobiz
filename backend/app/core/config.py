@@ -15,10 +15,18 @@ class Settings(BaseSettings):
     # Fallback to SQLite if DATABASE_URL is not provided or Postgres is not available
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./autobiz.db")
     
-    # Groq
+    # AI Keys
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    DEFAULT_LLM: str = os.getenv("GEMINI_MODEL", "gemini/gemini-3.8-flash")
     
     # Redis
     REDIS_URL: str = os.getenv("REDIS_URL", "")
+
+    # Browser clients
+    # CORS origins are provided as a comma‑separated list via the CORS_ORIGINS env var.
+    # In production leave empty (or set to your Render frontend URL). The FastAPI startup
+    # will split the string into a list; an empty string results in no allowed origins.
+    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
 
 settings = Settings()

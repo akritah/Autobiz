@@ -4,16 +4,71 @@
 
 :root {
   --foreground-rgb: 248, 250, 252;
-  --background-start-rgb: 15, 23, 42;
-  --background-end-rgb: 2, 6, 23;
+  --background-start-rgb: 3, 7, 18;
+  --background-end-rgb: 2, 6, 15;
+  --accent-indigo: #6366f1;
+  --accent-slate: #94a3b8;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 }
 
 body {
   color: rgb(var(--foreground-rgb));
-  background: linear-gradient(
+  background:
+    radial-gradient(circle at 0% 0%, rgba(99, 102, 241, 0.05) 0%, transparent 40%),
+    radial-gradient(circle at 100% 100%, rgba(168, 85, 247, 0.05) 0%, transparent 40%),
+    linear-gradient(
       to bottom,
-      transparent,
+      rgb(var(--background-start-rgb)),
       rgb(var(--background-end-rgb))
-    )
-    rgb(var(--background-start-rgb));
+    );
+  background-attachment: fixed;
+  min-height: 100vh;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* "The Executive" - Ultra-Premium Minimalist Style */
+.premium-panel {
+  @apply bg-slate-900/20 border border-slate-800/60 backdrop-blur-sm;
+  box-shadow: 0 4px 20px -10px rgba(0, 0, 0, 0.4);
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.premium-panel:hover {
+  @apply border-slate-700 bg-slate-900/40;
+  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+  transform: translateY(-2px);
+}
+
+.text-executive {
+  @apply bg-clip-text text-transparent bg-gradient-to-b from-white via-slate-200 to-slate-500;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.btn-executive {
+  @apply px-4 py-2 rounded-lg transition-all duration-300 text-sm font-medium;
+  background: linear-gradient(to bottom, rgba(255,255,255,0.05), transparent);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: #cbd5e1;
+}
+
+.btn-executive:hover {
+  @apply border-indigo-500/50 text-white;
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.btn-primary-exec {
+  @apply px-4 py-2 rounded-lg transition-all duration-300 text-sm font-medium text-white;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+}
+
+.btn-primary-exec:hover {
+  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.4);
+  transform: translateY(-1px);
 }

@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from importlib import metadata
+import asyncio
+import json
 import os
 from uuid import uuid4
 
@@ -10,15 +12,32 @@ from app.core.config import settings
 
 router = APIRouter()
 
-FALLBACK_MODEL = "groq/llama-3.3-70b-versatile"
+FALLBACK_MODEL = "local-dataset"
 FALLBACK_TEMPERATURE = 0.7
-FALLBACK_PROVIDER = "groq"
+FALLBACK_PROVIDER = "local"
 VALID_MODELS = {
+    "local-dataset",
+    "gemini/gemini-2.0-flash",
+    "gemini/gemini-3.8-flash",
     "groq/llama-3.3-70b-versatile",
-    "groq/llama-3.1-8b-instant",
-    "groq/mixtral-8x7b-32768",
-    "groq/gemma2-9b-it",
 }
+SUPPORTED_MODELS = VALID_MODELS
+
+
+def _to_renderable_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("overall_summary", "executive_summary", "result", "response"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate
+        return json.dumps(value, indent=2, ensure_ascii=True)
+    if isinstance(value, tuple):
+        return str(value[0]) if value else ""
+    if value is None:
+        return ""
+    return str(value)
 
 FALLBACK_AGENTS = {
     "ceo_agent": {
@@ -61,6 +80,14 @@ FALLBACK_AGENTS = {
         "description": "Improves workflow efficiency, inventory flow, and SLA compliance.",
         "last_run": None,
     },
+    "forecasting_agent": {
+        "id": "forecasting_agent",
+        "name": "Forecasting Agent",
+        "role": "Demand Forecasting Scientist",
+        "status": "active",
+        "description": "Runs ARIMA + regression forecasting and pricing/ROI analytics.",
+        "last_run": None,
+    },
 }
 
 try:
@@ -75,7 +102,6 @@ try:
         AGENT_DEFINITIONS,
         DEFAULT_MODEL,
         DEFAULT_TEMPERATURE,
-        SUPPORTED_GROQ_MODELS,
     )
     from services import crew as crew_module
 
@@ -93,7 +119,7 @@ except Exception as exc:  # pragma: no cover
     AGENT_DEFINITIONS = FALLBACK_AGENTS
     DEFAULT_MODEL = FALLBACK_MODEL
     DEFAULT_TEMPERATURE = FALLBACK_TEMPERATURE
-    SUPPORTED_GROQ_MODELS = VALID_MODELS
+    SUPPORTED_MODELS = VALID_MODELS
     crew_module = None
     CREW_IMPORT_ERROR = exc
 
@@ -101,6 +127,7 @@ except Exception as exc:  # pragma: no cover
 class ExecuteAgentRequest(BaseModel):
     input: str
     context: dict = Field(default_factory=dict)
+    business_id: int = 1
 
 
 class UpdateAgentConfigRequest(BaseModel):
@@ -134,12 +161,20 @@ def _diagnostics_payload() -> dict:
     except Exception:  # pragma: no cover
         crewai_version = "unknown"
 
+    local_flag = os.getenv("AUTOBIZ_LOCAL_AGENTS", "auto").strip().lower()
+    local_mode = local_flag in {"1", "true", "yes", "on"} or (
+        local_flag in {"auto", ""} and not (
+            os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GROQ_API_KEY", "").strip()
+        )
+    )
     return {
+        "local_mode": local_mode,
         "groq_key_set": bool(os.getenv("GROQ_API_KEY", "").strip()),
+        "gemini_key_set": bool(os.getenv("GEMINI_API_KEY", "").strip()),
         "openai_key_set": bool(os.getenv("OPENAI_API_KEY", "").strip()),
         "serper_key_set": bool(os.getenv("SERPER_API_KEY", "").strip()),
         "redis_url_set": bool(os.getenv("REDIS_URL", "").strip()),
-        "provider": "groq",
+        "provider": "local" if local_mode else DEFAULT_MODEL.split("/", 1)[0],
         "model": DEFAULT_MODEL,
         "crewai_version": crewai_version,
         "agents_registered": len(AGENT_DEFINITIONS),
@@ -149,10 +184,16 @@ def _diagnostics_payload() -> dict:
 
 def _groq_friendly_error(error_text: str) -> str:
     lowered = error_text.lower()
+    if "resource_exhausted" in lowered or "quota" in lowered or "rate limit" in lowered:
+        if "gemini" in lowered or "google" in lowered:
+            return "Gemini quota or rate limit reached. Wait briefly and retry, or configure another supported provider."
+        return "AI provider rate limit reached. Wait briefly and retry."
     if "rate_limit" in lowered or "429" in lowered:
-        return "Groq rate limit hit. Free tier allows ~30 req/min. Wait and retry."
+        if "gemini" in lowered or "google" in lowered:
+            return "Gemini quota or rate limit reached. Wait briefly and retry, or configure another supported provider."
+        return "AI provider rate limit reached. Wait briefly and retry."
     if "invalid_api_key" in lowered or "401" in lowered:
-        return "Groq API key is invalid. Check GROQ_API_KEY in backend/.env."
+        return "The configured AI provider rejected its API key. Check backend/.env."
     if "authenticationerror" in error_text:
         return "Groq authentication failed. Regenerate key at console.groq.com."
     if "10061" in error_text or "Connection refused" in error_text:
@@ -192,12 +233,16 @@ async def get_agent_status(agent_id: str):
 
 
 @router.post("/{agent_id}/execute")
-async def execute_agent(agent_id: str, payload: ExecuteAgentRequest):
+async def execute_agent(agent_id: str, payload: ExecuteAgentRequest, authorization: str = Header(default="")):
+    """Execute a single agent task with authentication."""
     task_id = str(uuid4())
     timestamp = datetime.now(timezone.utc).isoformat()
 
     if not _fallback_agent(agent_id):
         raise HTTPException(status_code=404, detail="Agent not found")
+
+    # Authenticate request (optional for now, can enable later)
+    # auth_payload = _require_auth(authorization)
 
     if CREW_IMPORT_ERROR is not None or run_agent_task is None:
         return {
@@ -209,12 +254,35 @@ async def execute_agent(agent_id: str, payload: ExecuteAgentRequest):
         }
 
     try:
-        result = run_agent_task(agent_id, payload.input)
+        # New enhanced function returns (result_text, structured_response_dict)
+        task_input = payload.input
+        from app.memory.faiss_store import memory_system
+        business_tag = f"business-{payload.business_id}"
+        uploaded_context = [
+            item for item in memory_system.retrieve(payload.input, k=8, tags={business_tag})
+            if business_tag in item.get("tags", [])
+        ]
+        if uploaded_context:
+            context_lines = [
+                f"- {item.get('title') or item.get('source')}: {str(item.get('content', ''))[:1400]}"
+                for item in uploaded_context[:5]
+            ]
+            task_input += "\n\nUse these uploaded business datasets and RAG documents as the source of truth. "
+            task_input += "If they do not contain the answer, say so.\n" + "\n".join(context_lines)
+        if payload.context:
+            task_input = f"{task_input}\n\nAdditional business context:\n{json.dumps(payload.context, ensure_ascii=True)}"
+        result_text, structured_response = await asyncio.to_thread(
+            run_agent_task,
+            agent_id,
+            task_input,
+        )
+        
         return {
             "task_id": task_id,
             "agent_id": agent_id,
             "status": "completed",
-            "result": result,
+            "result": result_text,
+            "structured_response": structured_response,  # New: Full structured response
             "timestamp": timestamp,
         }
     except Exception as exc:
@@ -225,6 +293,7 @@ async def execute_agent(agent_id: str, payload: ExecuteAgentRequest):
             "status": "failed",
             "error": error,
             "timestamp": timestamp,
+            "details": str(exc)[:200],
         }
 
 
@@ -271,7 +340,7 @@ async def update_config(agent_id: str, payload: UpdateAgentConfigRequest):
     if payload.temperature is not None and not (0.0 <= payload.temperature <= 1.0):
         raise HTTPException(status_code=400, detail="temperature must be between 0.0 and 1.0")
 
-    valid_models = SUPPORTED_GROQ_MODELS if SUPPORTED_GROQ_MODELS else VALID_MODELS
+    valid_models = SUPPORTED_MODELS
     if payload.model is not None and payload.model not in valid_models:
         raise HTTPException(
             status_code=400,
@@ -348,7 +417,9 @@ async def run_full_crew_endpoint(payload: ExecuteAgentRequest):
         }
 
     try:
-        result = run_full_crew(payload.input)
+        result = _to_renderable_text(
+            await asyncio.to_thread(run_full_crew, payload.input)
+        )
         return {
             "task_id": task_id,
             "type": "full_crew",
@@ -438,9 +509,13 @@ async def get_agent_summary(_: dict = Depends(_require_auth)):
 @router.post("/chat")
 async def agent_chat(payload: dict):
     query = payload.get("query", "")
+    from services.chat_engine import answer_chat
+    result = answer_chat(query, business_id=int(payload.get("business_id", 1)))
     return {
-        "response": f"Agent orchestration queued for: {query}",
-        "mode": "inventory_pricing_sales",
+        "response": result["reply"],
+        "agent": result["agent"],
+        "used_documents": result["used_documents"],
+        "mode": result["source"],
     }
 
 

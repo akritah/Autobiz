@@ -7,10 +7,15 @@ Run with: python smoke_test.py
 
 import requests
 import sys
+import io
 from datetime import datetime
 
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
+
 BASE_URL = "http://localhost:8000"
-DEMO_EMAIL = "demo@example.com"
+DEMO_EMAIL = "smoke@example.com"
 DEMO_PASSWORD = "demo123"
 
 # Test results tracking
@@ -84,6 +89,14 @@ def test_login():
     print_step(2, "Login")
     try:
         payload = {"email": DEMO_EMAIL, "password": DEMO_PASSWORD}
+        register_response = requests.post(
+            f"{BASE_URL}/api/auth/register",
+            json={**payload, "full_name": "Smoke Test User"},
+            timeout=5,
+        )
+        if register_response.status_code not in (200, 400):
+            test_fail(2, f"Registration setup failed: {register_response.status_code}")
+            return False
         response = requests.post(
             f"{BASE_URL}/api/auth/login",
             json=payload,
@@ -192,13 +205,13 @@ def test_agents_list():
         )
         print(f"  Status: {response.status_code}")
         data = response.json()
-        print(f"  Response keys: {list(data.keys())}")
+        print(f"  Response type: {type(data).__name__}")
         
-        if response.status_code != 200:
+        if response.status_code != 200 or not isinstance(data, list):
             test_fail(5, f"Expected 200, got {response.status_code}")
             return False
         
-        agents = data.get("agents", [])
+        agents = data
         if not isinstance(agents, list) or len(agents) == 0:
             test_fail(5, "Agents is not a non-empty list")
             return False
@@ -222,10 +235,10 @@ def test_agents_list():
 # STEP 6: Agent Status
 # ============================================================================
 def test_agent_status():
-    print_step(6, "Agent status (inventory_optimizer)")
+    print_step(6, "Agent status (ceo_agent)")
     try:
         response = requests.get(
-            f"{BASE_URL}/api/agents/inventory_optimizer/status",
+            f"{BASE_URL}/api/agents/ceo_agent/status",
             headers=get_headers(),
             timeout=5
         )
@@ -256,7 +269,7 @@ def test_agent_execute():
     try:
         payload = {"input": "Check stock levels for all products", "context": {}}
         response = requests.post(
-            f"{BASE_URL}/api/agents/inventory_optimizer/execute",
+            f"{BASE_URL}/api/agents/ceo_agent/execute",
             json=payload,
             headers=get_headers(),
             timeout=5
@@ -297,7 +310,7 @@ def test_chat():
         )
         print(f"  Status: {response.status_code}")
         data = response.json()
-        print(f"  Response keys: {list(data.keys())}")
+        print(f"  Response type: {type(data).__name__}")
         
         if response.status_code != 200:
             test_fail(8, f"Expected 200, got {response.status_code}")
@@ -329,13 +342,13 @@ def test_chat_conversations():
         )
         print(f"  Status: {response.status_code}")
         data = response.json()
-        print(f"  Response keys: {list(data.keys())}")
+        print(f"  Response type: {type(data).__name__}")
         
-        if response.status_code != 200:
+        if response.status_code != 200 or not isinstance(data, list):
             test_fail(9, f"Expected 200, got {response.status_code}")
             return False
         
-        conversations = data.get("conversations", [])
+        conversations = data
         if not isinstance(conversations, list):
             test_fail(9, "Conversations is not a list")
             return False

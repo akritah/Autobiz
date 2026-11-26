@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: autobiz-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: autobiz-db
+          property: connectionString
+      - key: SECRET_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini/gemini-3.8-flash
+      - key: AUTOBIZ_LOCAL_AGENTS
+        value: "1"
+      - key: AUTOBIZ_DEBUG_ERRORS
+        value: "0"
+
+  - type: web
+    name: autobiz-frontend
+    runtime: node
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- --hostname 0.0.0.0 --port $PORT
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+
+databases:
+  - name: autobiz-db
+    databaseName: autobiz
+    user: autobiz
